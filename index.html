@@ -103,21 +103,32 @@ function move(id,step){const k=kids(cur),i=k.indexOf(id),j=i+step;if(j<0||j>=k.l
   [k[i],k[j]]=[k[j],k[i]];k.forEach((x,n)=>{items[x]={...items[x],pos:n}});local();render()}
 const ym=n=>{const t=new Date(),m=new Date(t.getFullYear(),t.getMonth()+n,1);return m.getFullYear()+'-'+String(m.getMonth()+1).padStart(2,'0')};
 const monthName=v=>new Date(+v.slice(0,4),+v.slice(5)-1,1).toLocaleDateString('de-DE',{month:'long',year:'numeric'});
-const slot=d=>!d.when?'':d.when==='now'||(d.when!=='later'&&d.when<=ym(0))?'now':d.when;
+const day=n=>{const t=new Date();t.setDate(t.getDate()+n);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')};
+const slot=d=>!d.when?'':d.when==='now'||(d.when==='week'&&d.due<=day(0))||(/^\d/.test(d.when)&&d.when<=ym(0))?'now':d.when;
 function picker(id){
   const d=items[id],v=slot(d),months=Array.from({length:12},(_,i)=>ym(i+1));
   if(/^\d/.test(v)&&!months.includes(v))months.push(v);
-  const e=el('select',{ariaLabel:'Wann?',onchange:()=>save(id,{...items[id],when:e.value})},
-    ...[['','Wann?'],['now','Sofort'],...months.map(m=>[m,monthName(m)]),['later','Irgendwann']].map(([value,textContent])=>el('option',{value,textContent})));
+  const e=el('select',{ariaLabel:'Wann?',onchange:()=>save(id,{...items[id],when:e.value,due:e.value==='week'?day(7):'',tpos:null})},
+    ...[['','Wann?'],['now','Sofort'],['week','Nächste 7 Tage'],...months.map(m=>[m,monthName(m)]),['later','Irgendwann']].map(([value,textContent])=>el('option',{value,textContent})));
   e.value=v;return e;
 }
+function swap(list,i,step){const k=[...list],j=i+step;if(j<0||j>=k.length)return;[k[i],k[j]]=[k[j],k[i]];
+  k.forEach((x,n)=>{items[x]={...items[x],tpos:n}});local();render()}
 function todoList(ids){
-  const rank=k=>k==='now'?'0':k===''?'2':k==='later'?'3':k==='done'?'4':'1'+k;
-  const groups={};ids.forEach(i=>(groups[items[i].done?'done':slot(items[i])]||=[]).push(i));
-  return Object.keys(groups).sort((a,b)=>rank(a).localeCompare(rank(b))).flatMap(k=>[
-    el('h2',{textContent:k==='now'?'Sofort':k===''?'Noch nicht geplant':k==='later'?'Irgendwann':k==='done'?'Erledigt':monthName(k)}),
-    el('ul',{},...groups[k].map(i=>{const r=row(i,true);if(k==='done')return r;
-      const li=el('li',{className:'plan'},el('div',{},...r.childNodes),picker(i));return li}))]);
+  const key=d=>d.done?'done':slot(d)==='now'?(d.prio?'now1':'now2'):slot(d);
+  const rank=k=>({now1:'0a',now2:'0b',week:'0c','':'2',later:'3',done:'4'})[k]??'1'+k;
+  const title={now1:'Sofort – priorisiert',now2:'Sofort – nicht priorisiert',week:'Nächste 7 Tage','':'Noch nicht geplant',later:'Irgendwann',done:'Erledigt'};
+  const groups={};ids.forEach(i=>(groups[key(items[i])]||=[]).push(i));
+  return Object.keys(groups).sort((a,b)=>rank(a).localeCompare(rank(b))).flatMap(k=>{
+    const g=groups[k].sort((a,b)=>(items[a].tpos??1e15)-(items[b].tpos??1e15));
+    return [el('h2',{textContent:title[k]??monthName(k)}),el('ul',{},...g.map((i,n)=>{
+      const r=row(i,true);r.childNodes[r.childNodes.length-1].remove();
+      if(k==='done')return r;
+      if(k==='now1'||k==='now2'){const p=btn('Prio',()=>save(i,{...items[i],prio:!items[i].prio,tpos:null}),items[i].prio?'on todo':'todo');p.ariaLabel='Priorisiert';p.ariaPressed=!!items[i].prio;r.append(p)}
+      let extra=picker(i);
+      if(sorting){const u=btn('↑',()=>swap(g,n,-1)),w=btn('↓',()=>swap(g,n,1));u.ariaLabel='Nach oben';w.ariaLabel='Nach unten';extra=el('div',{},u,w)}
+      return el('li',{className:'plan'},el('div',{},...r.childNodes),extra)}))];
+  });
 }
 function row(id,path){
   const d=items[id];
@@ -156,8 +167,8 @@ function render(){
   if(d)out.push(el('p',{},btn('‹ Zurück',()=>go(d.parent?'item':'home',d.parent||null))));
   out.push(el('h1',{textContent:view==='todo'?'To-Do':view==='star'?'Wichtig':d?d.title:'Merkliste'}));
   if(view==='todo'){
-    const t=Object.keys(items).filter(i=>items[i].todo).sort((a,b)=>!!items[a].done-!!items[b].done||!!items[b].star-!!items[a].star||items[a].title.localeCompare(items[b].title,'de'));
-    if(t.length)out.push(...todoList(t));else out.push(el('p',{textContent:'Tippe bei einer Kategorie oder einem Eintrag auf „To-Do“, dann erscheint sie bzw. er hier.'}));
+    const t=Object.keys(items).filter(i=>items[i].todo).sort((a,b)=>!!items[a].done-!!items[b].done||items[a].title.localeCompare(items[b].title,'de'));
+    if(t.length)out.push(btn(sorting?'Fertig':'↕ Sortieren',()=>{sorting=!sorting;render()},sorting?'on':''),...todoList(t));else out.push(el('p',{textContent:'Tippe bei einer Kategorie oder einem Eintrag auf „To-Do“, dann erscheint sie bzw. er hier.'}));
   }else if(view==='star'){
     const s=Object.keys(items).filter(i=>items[i].star);
     out.push(s.length?el('ul',{},...s.map(i=>row(i,true))):el('p',{textContent:'Tippe bei einem Eintrag auf ☆, dann erscheint er hier.'}));
