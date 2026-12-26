@@ -25,6 +25,7 @@ form{display:grid;gap:8px;margin:16px 0;border:1px solid #fff;border-radius:8px;
 textarea{min-height:110px}
 p{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#fff;overflow-wrap:anywhere}
 img{max-width:100%;border-radius:6px}label{display:grid;gap:6px}input{max-width:100%}a[download]{padding:10px 0}
+canvas{display:block;width:100%;height:auto;margin:8px 0;background:#fff}
 </style></head><body><main id="app">Lädt …</main>
 <script>
 const app=document.getElementById('app');
@@ -33,6 +34,23 @@ const idb=new Promise((ok,no)=>{const r=indexedDB.open('merk-files',1);r.onupgra
 idb.catch(()=>{});
 const tx=async(mode,fn)=>{const db=await idb;return new Promise((ok,no)=>{const t=db.transaction('f',mode),r=fn(t.objectStore('f'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})};
 let urls=[];
+async function showPdf(blob,box){
+  const wait=el('p',{textContent:'PDF wird geladen …'});box.append(wait);
+  try{
+    const base='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/';
+    const lib=await import(base+'pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc=base+'pdf.worker.min.mjs';
+    const task=lib.getDocument({data:await blob.arrayBuffer(),isEvalSupported:false}),pdf=await task.promise;
+    const max=Math.min(pdf.numPages,30);
+    for(let i=1;i<=max&&box.isConnected;i++){
+      const page=await pdf.getPage(i),vp=page.getViewport({scale:1200/page.getViewport({scale:1}).width});
+      const c=el('canvas',{width:vp.width,height:vp.height});
+      await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+      wait.before(c);
+    }
+    if(pdf.numPages>max)wait.textContent='Nur die ersten 30 Seiten werden angezeigt.';else wait.remove();
+    task.destroy();
+  }catch(e){wait.textContent='Vorschau nicht möglich. Bitte über „Herunterladen / Öffnen“ ansehen.'}
+}
 function fileView(f,id){
   const box=el('div',{},el('p',{textContent:f.name}));
   tx('readonly',s=>s.get(f.id)).then(blob=>{
@@ -42,6 +60,7 @@ function fileView(f,id){
     box.append(el('div',{className:'bar'},el('a',{href:u,download:f.name,textContent:'Herunterladen / Öffnen'}),
       btn('Datei entfernen',e=>{const b=e.target;if(b.textContent!=='Wirklich entfernen?'){b.textContent='Wirklich entfernen?';return}
         save(id,{...items[id],files:items[id].files.filter(x=>x.id!==f.id)});tx('readwrite',s=>s.delete(f.id))})));
+    if(f.type==='application/pdf'||/\.pdf$/i.test(f.name))showPdf(blob,box);
   }).catch(()=>box.append('Datei konnte nicht geladen werden.'));
   return box;
 }
