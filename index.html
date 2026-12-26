@@ -27,6 +27,7 @@ p{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#fff;overflow-wrap:anywher
 img{max-width:100%;border-radius:6px}label{display:grid;gap:6px}input{max-width:100%}a[download]{padding:10px 0}
 iframe{width:100%;height:60vh;border:0;background:#fff;margin:8px 0}
 .todo{font-size:.75rem;padding:4px 8px}li .todo{border:1px solid #666}li .todo.on{border-color:#fff}
+h2{font-size:1.2rem;margin:24px 0 0;border-bottom:2px solid #fff}ul{margin-top:4px}li.plan{display:block;padding-bottom:8px}.plan div{display:flex;align-items:center;gap:8px}select{font:inherit;color:#fff;background:#000;border:1px solid #fff;border-radius:6px;min-height:40px;padding:6px 10px}
 canvas{display:block;width:100%;height:auto;margin:8px 0;background:#fff}
 </style></head><body><main id="app">Lädt …</main>
 <script>
@@ -100,6 +101,24 @@ async function save(id,d){
 const kids=p=>Object.keys(items).filter(i=>(items[i].parent||null)===p).sort((a,b)=>(items[a].pos??1e15)-(items[b].pos??1e15)||(items[a].kind>items[b].kind?1:items[a].kind<items[b].kind?-1:items[a].title.localeCompare(items[b].title,'de')));
 function move(id,step){const k=kids(cur),i=k.indexOf(id),j=i+step;if(j<0||j>=k.length)return;
   [k[i],k[j]]=[k[j],k[i]];k.forEach((x,n)=>{items[x]={...items[x],pos:n}});local();render()}
+const ym=n=>{const t=new Date(),m=new Date(t.getFullYear(),t.getMonth()+n,1);return m.getFullYear()+'-'+String(m.getMonth()+1).padStart(2,'0')};
+const monthName=v=>new Date(+v.slice(0,4),+v.slice(5)-1,1).toLocaleDateString('de-DE',{month:'long',year:'numeric'});
+const slot=d=>!d.when?'':d.when==='now'||(d.when!=='later'&&d.when<=ym(0))?'now':d.when;
+function picker(id){
+  const d=items[id],v=slot(d),months=Array.from({length:12},(_,i)=>ym(i+1));
+  if(/^\d/.test(v)&&!months.includes(v))months.push(v);
+  const e=el('select',{ariaLabel:'Wann?',onchange:()=>save(id,{...items[id],when:e.value})},
+    ...[['','Wann?'],['now','Sofort'],...months.map(m=>[m,monthName(m)]),['later','Irgendwann']].map(([value,textContent])=>el('option',{value,textContent})));
+  e.value=v;return e;
+}
+function todoList(ids){
+  const rank=k=>k==='now'?'0':k===''?'2':k==='later'?'3':k==='done'?'4':'1'+k;
+  const groups={};ids.forEach(i=>(groups[items[i].done?'done':slot(items[i])]||=[]).push(i));
+  return Object.keys(groups).sort((a,b)=>rank(a).localeCompare(rank(b))).flatMap(k=>[
+    el('h2',{textContent:k==='now'?'Sofort':k===''?'Noch nicht geplant':k==='later'?'Irgendwann':k==='done'?'Erledigt':monthName(k)}),
+    el('ul',{},...groups[k].map(i=>{const r=row(i,true);if(k==='done')return r;
+      const li=el('li',{className:'plan'},el('div',{},...r.childNodes),picker(i));return li}))]);
+}
 function row(id,path){
   const d=items[id];
   const n=btn((d.kind==='a'?'📁 ':'')+d.title,()=>go('item',id),'name');
@@ -138,7 +157,7 @@ function render(){
   out.push(el('h1',{textContent:view==='todo'?'To-Do':view==='star'?'Wichtig':d?d.title:'Merkliste'}));
   if(view==='todo'){
     const t=Object.keys(items).filter(i=>items[i].todo).sort((a,b)=>!!items[a].done-!!items[b].done||!!items[b].star-!!items[a].star||items[a].title.localeCompare(items[b].title,'de'));
-    out.push(t.length?el('ul',{},...t.map(i=>row(i,true))):el('p',{textContent:'Tippe bei einer Kategorie oder einem Eintrag auf „To-Do“, dann erscheint sie bzw. er hier.'}));
+    if(t.length)out.push(...todoList(t));else out.push(el('p',{textContent:'Tippe bei einer Kategorie oder einem Eintrag auf „To-Do“, dann erscheint sie bzw. er hier.'}));
   }else if(view==='star'){
     const s=Object.keys(items).filter(i=>items[i].star);
     out.push(s.length?el('ul',{},...s.map(i=>row(i,true))):el('p',{textContent:'Tippe bei einem Eintrag auf ☆, dann erscheint er hier.'}));
