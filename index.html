@@ -28,6 +28,7 @@ img{max-width:100%;border-radius:6px}label{display:grid;gap:6px}input{max-width:
 iframe{width:100%;height:60vh;border:0;background:#fff;margin:8px 0}
 .todo{font-size:.75rem;padding:4px 8px}li .todo{border:1px solid #666}li .todo.on{border-color:#fff}
 h2{font-size:1.2rem;margin:24px 0 0;border-bottom:2px solid #fff}ul{margin-top:4px}li.plan{display:block;padding-bottom:8px}.plan div{display:flex;align-items:center;gap:8px}select{font:inherit;color:#fff;background:#000;border:1px solid #fff;border-radius:6px;min-height:40px;padding:6px 10px}
+.search input{width:100%;margin-top:12px}.search ul{margin:0}.bar{margin:8px 0}main>select{width:100%;margin-top:8px}
 canvas{display:block;width:100%;height:auto;margin:8px 0;background:#fff}
 </style></head><body><main id="app">Lädt …</main>
 <script>
@@ -114,7 +115,7 @@ function picker(id){
 }
 function swap(list,i,step){const k=[...list],j=i+step;if(j<0||j>=k.length)return;[k[i],k[j]]=[k[j],k[i]];
   k.forEach((x,n)=>{items[x]={...items[x],tpos:n}});local();render()}
-function todoList(ids){
+function todoList(ids,clean){
   const key=d=>d.done?'done':slot(d)==='now'?(d.prio?'now1':'now2'):slot(d);
   const rank=k=>({now1:'0a',now2:'0b',week:'0c','':'2',later:'3',done:'4'})[k]??'1'+k;
   const title={now1:'Sofort – priorisiert',now2:'Sofort – nicht priorisiert',week:'Nächste 7 Tage','':'Noch nicht geplant',later:'Irgendwann',done:'Erledigt'};
@@ -123,6 +124,7 @@ function todoList(ids){
     const g=groups[k].sort((a,b)=>(items[a].tpos??1e15)-(items[b].tpos??1e15));
     return [el('h2',{textContent:title[k]??monthName(k)}),el('ul',{},...g.map((i,n)=>{
       const r=row(i,true);r.childNodes[r.childNodes.length-1].remove();
+      if(clean){r.childNodes[r.childNodes.length-1].remove();return r}
       if(k==='done')return r;
       if(k==='now1'||k==='now2'){const p=btn('Prio',()=>save(i,{...items[i],prio:!items[i].prio,tpos:null}),items[i].prio?'on todo':'todo');p.ariaLabel='Priorisiert';p.ariaPressed=!!items[i].prio;r.append(p)}
       let extra=picker(i);
@@ -136,7 +138,7 @@ function row(id,path){
   if(path&&items[d.parent])n.append(el('small',{textContent:items[d.parent].title}));
   const s=btn(d.star?'★':'☆',()=>save(id,{...d,star:!d.star}));s.ariaLabel='Wichtig';
   const td=btn('To-Do',()=>save(id,{...d,todo:!d.todo,done:false}),d.todo?'on todo':'todo');td.ariaPressed=!!d.todo;
-  let c=null;if(d.kind==='b'||(view==='todo'&&path)){c=btn(d.done?'✓':'○',()=>save(id,{...d,done:!d.done}));c.ariaLabel='Erledigt'}
+  let c=null;if(d.kind==='b'||((view==='todo'||view==='clean')&&path)){c=btn(d.done?'✓':'○',()=>save(id,{...d,done:!d.done}));c.ariaLabel='Erledigt'}
   if(sorting&&!path){const u=btn('↑',()=>move(id,-1)),w=btn('↓',()=>move(id,1));u.ariaLabel='Nach oben';w.ariaLabel='Nach unten';return el('li',{},n,u,w)}
   return el('li',{className:d.done?'done':''},c,n,td,s);
 }
@@ -159,14 +161,67 @@ function editor(){
 }
 function remove(id){const all=[id];for(let i=0;i<all.length;i++)all.push(...kids(all[i]));
   const up=items[id].parent;go(up?'item':'home',up);all.reverse().forEach(x=>save(x,null))}
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+function inbox(){if(!items.inbox){items.inbox={parent:null,kind:'a',title:'Eingang',note:'',link:'',star:false,done:false};local()}return 'inbox'}
+function quick(){go('item',inbox());form={kind:'b'};render()}
+function mover(id){
+  const inside=x=>{for(;x;x=items[x]?.parent)if(x===id)return true;return false};
+  const path=x=>x?[path(items[x].parent),items[x].title].filter(Boolean).join(' › '):'';
+  const opts=Object.keys(items).filter(x=>items[x].kind==='a'&&!inside(x)&&x!==items[id].parent).map(x=>[x,path(x)]).sort((a,b)=>a[1].localeCompare(b[1],'de'));
+  if(items[id].kind==='a'&&items[id].parent)opts.unshift(['top','Ganz oben']);
+  const e=el('select',{ariaLabel:'Verschieben',onchange:()=>save(id,{...items[id],parent:e.value==='top'?null:e.value,pos:null})},
+    el('option',{value:'',textContent:'Verschieben nach …'}),...opts.map(([value,textContent])=>el('option',{value,textContent})));
+  return e;
+}
+function searchBox(){
+  const list=el('ul'),q=el('input',{type:'search',placeholder:'Suchen …',ariaLabel:'Suchen',oninput:()=>{
+    const w=q.value.trim().toLowerCase();
+    list.replaceChildren(...(w?Object.keys(items).filter(i=>{const d=items[i];return[d.title,d.note,d.link,...(d.files||[]).map(f=>f.name)].join(' ').toLowerCase().includes(w)}).map(i=>row(i,true)):[]));
+    if(w&&!list.childNodes.length)list.append(el('li',{textContent:'Nichts gefunden.'}))}});
+  return el('div',{className:'search'},q,list);
+}
+async function backup(){
+  try{
+    const files={};
+    for(const d of Object.values(items))for(const f of d.files||[]){const b=await tx('readonly',s=>s.get(f.id));
+      if(b)files[f.id]=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(b)})}
+    const u=URL.createObjectURL(new Blob([JSON.stringify({app:'merkliste',items,files})],{type:'application/json'}));
+    el('a',{href:u,download:'merkliste-sicherung-'+day(0)+'.json'}).click();setTimeout(()=>URL.revokeObjectURL(u),60000);
+  }catch(e){alert('Sicherung fehlgeschlagen.')}
+}
+async function restore(file){
+  try{
+    const data=JSON.parse(await file.text());
+    if(data.app!=='merkliste'||!data.items)throw 0;
+    for(const [id,url] of Object.entries(data.files||{})){const b=await(await fetch(url)).blob();await tx('readwrite',s=>s.put(b,id))}
+    items={...items,...data.items};msg='Sicherung wiederhergestellt.';local();render();
+  }catch(e){alert('Diese Datei konnte nicht wiederhergestellt werden.')}
+}
+async function importShares(){
+  try{
+    const keys=(await tx('readonly',s=>s.getAllKeys())).filter(k=>String(k).startsWith('share-'));
+    for(const k of keys){
+      const p=await tx('readonly',s=>s.get(k)),link=p.url||(p.text.match(/https?:\/\/\S+/)||[''])[0];
+      const parent=inbox();
+      items[k]={parent,kind:'b',title:(p.title||p.files[0]?.name||p.text||link||'Geteilt').slice(0,120),note:p.text,link,files:p.files,star:false,done:false};
+      msg='';local();if(msg)break;
+      await tx('readwrite',s=>s.delete(k));
+    }
+    if(keys.length)go('item','inbox');
+  }catch(e){msg='Geteilter Inhalt konnte nicht übernommen werden.';render()}
+}
 function render(){
   if(cur&&!items[cur]){cur=null;view='home'}
   const d=cur&&items[cur],out=[];
-  out.push(el('nav',{},btn('Kategorien',()=>go('home'),view==='home'||view==='item'?'on':''),btn('☑ To-Do',()=>go('todo'),view==='todo'?'on':''),btn('★ Wichtig',()=>go('star'),view==='star'?'on':'')));
+  out.push(el('nav',{},btn('Kategorien',()=>go('home'),view==='home'||view==='item'?'on':''),btn('☑ To-Do',()=>go('clean'),view==='clean'?'on':''),btn('⚙ Planen',()=>go('todo'),view==='todo'?'on':''),btn('★ Wichtig',()=>go('star'),view==='star'?'on':'')));
   if(msg)out.push(el('p',{textContent:msg,role:'alert'}));
   if(d)out.push(el('p',{},btn('‹ Zurück',()=>go(d.parent?'item':'home',d.parent||null))));
-  out.push(el('h1',{textContent:view==='todo'?'To-Do':view==='star'?'Wichtig':d?d.title:'Merkliste'}));
-  if(view==='todo'){
+  out.push(el('h1',{textContent:view==='clean'?'To-Do':view==='todo'?'Planen':view==='star'?'Wichtig':d?d.title:'Merkliste'}));
+  if(view==='home'&&!form)out.push(btn('⚡ Schnell merken',quick,'on'),searchBox());
+  if(view==='clean'){
+    const t=Object.keys(items).filter(i=>items[i].todo&&!items[i].done).sort((a,b)=>items[a].title.localeCompare(items[b].title,'de'));
+    if(t.length)out.push(...todoList(t,true));else out.push(el('p',{textContent:'Nichts offen.'}));
+  }else if(view==='todo'){
     const t=Object.keys(items).filter(i=>items[i].todo).sort((a,b)=>!!items[a].done-!!items[b].done||items[a].title.localeCompare(items[b].title,'de'));
     if(t.length)out.push(btn(sorting?'Fertig':'↕ Sortieren',()=>{sorting=!sorting;render()},sorting?'on':''),...todoList(t));else out.push(el('p',{textContent:'Tippe bei einer Kategorie oder einem Eintrag auf „To-Do“, dann erscheint sie bzw. er hier.'}));
   }else if(view==='star'){
@@ -189,13 +244,16 @@ function render(){
       if(d)b.append(btn('Bearbeiten',()=>{form={kind:d.kind,id:cur};render()}),
         btn(ask?'Wirklich löschen'+(kids(cur).length?' (mit Inhalt)':'')+'?':'Löschen',()=>{if(ask)remove(cur);else{ask=true;render()}}));
       out.push(b);
+      if(d&&cur!=='inbox')out.push(mover(cur));
+      if(!d){const pick=el('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:()=>pick.files[0]&&restore(pick.files[0])});
+        out.push(el('h2',{textContent:'Sicherung'}),el('div',{className:'bar'},btn('Sichern',backup),btn('Wiederherstellen',()=>pick.click())),pick)}
     }
   }
   urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
   app.replaceChildren(...out);
   if(form)app.querySelector('input').focus();
 }
-try{items=JSON.parse(localStorage.getItem('merk'))||{};render()}
+try{items=JSON.parse(localStorage.getItem('merk'))||{};render();importShares()}
 catch(e){app.textContent='Die gespeicherten Einträge konnten nicht gelesen werden. Bitte die Browserdaten nicht löschen.'}
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
