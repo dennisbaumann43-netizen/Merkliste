@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Merkliste</title>
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#fff;font:17px/1.45 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:16px 16px 40px}
+h1{font-size:2rem;margin:8px 0 16px;overflow-wrap:anywhere}
+button,input,textarea{font:inherit;color:#fff;background:#000;border:1px solid #fff;border-radius:6px;padding:10px 14px;min-height:44px}
+button{cursor:pointer}.on{background:#fff;color:#000}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+nav,.bar{display:flex;gap:8px;flex-wrap:wrap}
+ul{list-style:none;padding:0;margin:16px 0}
+li{display:flex;align-items:center;gap:8px;border-bottom:1px solid #444}
+li button{border:0}
+.name{flex:1;text-align:left;overflow-wrap:anywhere;padding:14px 4px}
+.done .name{text-decoration:line-through;color:#999}
+small{display:block;color:#aaa}
+form{display:grid;gap:8px;margin:16px 0;border:1px solid #fff;border-radius:8px;padding:12px}
+textarea{min-height:110px}
+p{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#fff;overflow-wrap:anywhere}
+</style></head><body><main id="app">Lädt …</main>
+<script>
+const app=document.getElementById('app');
+let items={},col=null,view='home',cur=null,form=null,msg='',ask=false;
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c.filter(Boolean));return e};
+const btn=(t,f,c='')=>el('button',{type:'button',textContent:t,className:c,onclick:f});
+function go(v,id=null){view=v;cur=id;form=null;ask=false;render()}
+function local(){try{localStorage.setItem('merk',JSON.stringify(items))}catch(e){msg='Speichern nicht möglich.';}}
+async function save(id,d){
+  if(d)items[id]=d;else delete items[id];
+  msg='';render();
+  if(!col){local();render();return}
+  try{d?await col.doc(id).set(d):await col.doc(id).delete()}
+  catch(e){msg='Nicht gespeichert. Bitte Verbindung prüfen und erneut versuchen.';render()}
+}
+const kids=p=>Object.keys(items).filter(i=>(items[i].parent||null)===p).sort((a,b)=>(items[a].kind>items[b].kind?1:items[a].kind<items[b].kind?-1:items[a].title.localeCompare(items[b].title,'de')));
+function row(id,path){
+  const d=items[id];
+  const n=btn((d.kind==='a'?'📁 ':'')+d.title,()=>go('item',id),'name');
+  if(path&&items[d.parent])n.append(el('small',{textContent:items[d.parent].title}));
+  const s=btn(d.star?'★':'☆',()=>save(id,{...d,star:!d.star}));s.ariaLabel='Wichtig';
+  let c=null;if(d.kind==='b'){c=btn(d.done?'✓':'○',()=>save(id,{...d,done:!d.done}));c.ariaLabel='Erledigt'}
+  return el('li',{className:d.done?'done':''},c,n,s);
+}
+function editor(){
+  const {kind,id}=form,d=id?items[id]:{};
+  const t=el('input',{placeholder:kind==='a'?'Name der Kategorie':'Titel',value:d.title||'',required:true,maxLength:120});
+  const n=kind==='b'&&el('textarea',{placeholder:'Infos, Notizen …',value:d.note||'',maxLength:20000});
+  const l=kind==='b'&&el('input',{placeholder:'Link (optional)',value:d.link||'',maxLength:2000});
+  return el('form',{onsubmit:e=>{e.preventDefault();if(!t.value.trim())return;
+    let link=l?l.value.trim():'';if(link&&!/^https?:\/\//i.test(link))link='https://'+link;
+    const key=id||Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    form=null;
+    save(key,{parent:cur,star:false,done:false,...d,kind,title:t.value.trim(),note:n?n.value:'',link})}},
+    t,n,l,el('div',{className:'bar'},el('button',{textContent:'Speichern',className:'on'}),btn('Abbrechen',()=>{form=null;render()})));
+}
+function remove(id){const all=[id];for(let i=0;i<all.length;i++)all.push(...kids(all[i]));
+  const up=items[id].parent;go(up?'item':'home',up);all.reverse().forEach(x=>save(x,null))}
+function render(){
+  if(cur&&!items[cur]){cur=null;view='home'}
+  const d=cur&&items[cur],out=[];
+  out.push(el('nav',{},btn('Kategorien',()=>go('home'),view!=='star'?'on':''),btn('★ Wichtig',()=>go('star'),view==='star'?'on':'')));
+  if(msg)out.push(el('p',{textContent:msg,role:'alert'}));
+  if(d)out.push(el('p',{},btn('‹ Zurück',()=>go(d.parent?'item':'home',d.parent||null))));
+  out.push(el('h1',{textContent:view==='star'?'Wichtig':d?d.title:'Merkliste'}));
+  if(view==='star'){
+    const s=Object.keys(items).filter(i=>items[i].star);
+    out.push(s.length?el('ul',{},...s.map(i=>row(i,true))):el('p',{textContent:'Tippe bei einem Eintrag auf ☆, dann erscheint er hier.'}));
+  }else{
+    if(d&&d.note)out.push(el('p',{textContent:d.note}));
+    if(d&&/^https?:\/\//i.test(d.link||''))out.push(el('p',{},el('a',{href:d.link,target:'_blank',rel:'noopener',textContent:d.link})));
+    if(!d||d.kind==='a'){
+      const k=kids(cur);
+      out.push(k.length?el('ul',{},...k.map(i=>row(i))):el('p',{textContent:d?'Noch leer. Füge eine Unterkategorie oder einen Eintrag hinzu.':'Lege deine erste Kategorie an, z. B. Filme oder Technik.'}));
+    }
+    if(form)out.push(editor());
+    else{
+      const b=el('div',{className:'bar'});
+      if(!d||d.kind==='a')b.append(btn('+ Kategorie',()=>{form={kind:'a'};render()},'on'));
+      if(d&&d.kind==='a')b.append(btn('+ Eintrag',()=>{form={kind:'b'};render()},'on'));
+      if(d)b.append(btn('Bearbeiten',()=>{form={kind:d.kind,id:cur};render()}),
+        btn(ask?'Wirklich löschen'+(kids(cur).length?' (mit Inhalt)':'')+'?':'Löschen',()=>{if(ask)remove(cur);else{ask=true;render()}}));
+      out.push(b);
+    }
+  }
+  app.replaceChildren(...out);
+  if(form)app.querySelector('input').focus();
+}
+try{items=JSON.parse(localStorage.getItem('merk'))||{};render()}
+catch(e){app.textContent='Die gespeicherten Einträge konnten nicht gelesen werden. Bitte die Browserdaten nicht löschen.'}
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
