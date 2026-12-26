@@ -25,11 +25,12 @@ form{display:grid;gap:8px;margin:16px 0;border:1px solid #fff;border-radius:8px;
 textarea{min-height:110px}
 p{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#fff;overflow-wrap:anywhere}
 img{max-width:100%;border-radius:6px}label{display:grid;gap:6px}input{max-width:100%}a[download]{padding:10px 0}
+iframe{width:100%;height:60vh;border:0;background:#fff;margin:8px 0}
 canvas{display:block;width:100%;height:auto;margin:8px 0;background:#fff}
 </style></head><body><main id="app">Lädt …</main>
 <script>
 const app=document.getElementById('app');
-let items={},col=null,view='home',cur=null,form=null,msg='',ask=false;
+let items={},col=null,view='home',cur=null,form=null,msg='',ask=false,sorting=false;
 const idb=new Promise((ok,no)=>{const r=indexedDB.open('merk-files',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 idb.catch(()=>{});
 const tx=async(mode,fn)=>{const db=await idb;return new Promise((ok,no)=>{const t=db.transaction('f',mode),r=fn(t.objectStore('f'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})};
@@ -51,6 +52,25 @@ async function showPdf(blob,box){
     task.destroy();
   }catch(e){wait.textContent='Vorschau nicht möglich. Bitte über „Herunterladen / Öffnen“ ansehen.'}
 }
+const CDN='https://cdnjs.cloudflare.com/ajax/libs/';
+const libs={};
+const load=src=>libs[src]||=new Promise((ok,no)=>{const e=el('script',{src:CDN+src,onload:ok,onerror:()=>{delete libs[src];e.remove();no()}});document.head.append(e)});
+async function showOffice(blob,name,box){
+  const wait=el('p',{textContent:'Vorschau wird geladen …'});box.append(wait);
+  try{
+    const data=await blob.arrayBuffer();let html='';
+    if(/\.docx$/i.test(name)){
+      await load('mammoth/1.8.0/mammoth.browser.min.js');
+      html=(await mammoth.convertToHtml({arrayBuffer:data})).value;
+    }else{
+      await load('xlsx/0.18.5/xlsx.full.min.js');
+      const wb=XLSX.read(data);
+      for(const n of wb.SheetNames)html+='<h3>'+n.replace(/[&<>]/g,' ')+'</h3>'+XLSX.utils.sheet_to_html(wb.Sheets[n]);
+    }
+    const fr=el('iframe',{title:name,srcdoc:'<meta charset="utf-8"><style>body{font:14px system-ui;color:#000;background:#fff;margin:8px}img{max-width:100%}table{border-collapse:collapse}td{border:1px solid #999;padding:4px;white-space:nowrap}</style>'+html});
+    fr.setAttribute('sandbox','');wait.replaceWith(fr);
+  }catch(e){wait.textContent='Vorschau nicht möglich. Bitte über „Herunterladen / Öffnen“ ansehen.'}
+}
 function fileView(f,id){
   const box=el('div',{},el('p',{textContent:f.name}));
   tx('readonly',s=>s.get(f.id)).then(blob=>{
@@ -61,12 +81,13 @@ function fileView(f,id){
       btn('Datei entfernen',e=>{const b=e.target;if(b.textContent!=='Wirklich entfernen?'){b.textContent='Wirklich entfernen?';return}
         save(id,{...items[id],files:items[id].files.filter(x=>x.id!==f.id)});tx('readwrite',s=>s.delete(f.id))})));
     if(f.type==='application/pdf'||/\.pdf$/i.test(f.name))showPdf(blob,box);
+    if(/\.(docx|xlsx|xls|csv)$/i.test(f.name))showOffice(blob,f.name,box);
   }).catch(()=>box.append('Datei konnte nicht geladen werden.'));
   return box;
 }
 const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c.filter(Boolean));return e};
 const btn=(t,f,c='')=>el('button',{type:'button',textContent:t,className:c,onclick:f});
-function go(v,id=null){view=v;cur=id;form=null;ask=false;render()}
+function go(v,id=null){view=v;cur=id;form=null;ask=false;sorting=false;render()}
 function local(){try{localStorage.setItem('merk',JSON.stringify(items))}catch(e){msg='Speichern nicht möglich.';}}
 async function save(id,d){
   if(d)items[id]=d;else{for(const f of items[id]?.files||[])tx('readwrite',s=>s.delete(f.id)).catch(()=>{});delete items[id]}
@@ -75,13 +96,16 @@ async function save(id,d){
   try{d?await col.doc(id).set(d):await col.doc(id).delete()}
   catch(e){msg='Nicht gespeichert. Bitte Verbindung prüfen und erneut versuchen.';render()}
 }
-const kids=p=>Object.keys(items).filter(i=>(items[i].parent||null)===p).sort((a,b)=>(items[a].kind>items[b].kind?1:items[a].kind<items[b].kind?-1:items[a].title.localeCompare(items[b].title,'de')));
+const kids=p=>Object.keys(items).filter(i=>(items[i].parent||null)===p).sort((a,b)=>(items[a].pos??1e15)-(items[b].pos??1e15)||(items[a].kind>items[b].kind?1:items[a].kind<items[b].kind?-1:items[a].title.localeCompare(items[b].title,'de')));
+function move(id,step){const k=kids(cur),i=k.indexOf(id),j=i+step;if(j<0||j>=k.length)return;
+  [k[i],k[j]]=[k[j],k[i]];k.forEach((x,n)=>{items[x]={...items[x],pos:n}});local();render()}
 function row(id,path){
   const d=items[id];
   const n=btn((d.kind==='a'?'📁 ':'')+d.title,()=>go('item',id),'name');
   if(path&&items[d.parent])n.append(el('small',{textContent:items[d.parent].title}));
   const s=btn(d.star?'★':'☆',()=>save(id,{...d,star:!d.star}));s.ariaLabel='Wichtig';
   let c=null;if(d.kind==='b'){c=btn(d.done?'✓':'○',()=>save(id,{...d,done:!d.done}));c.ariaLabel='Erledigt'}
+  if(sorting&&!path){const u=btn('↑',()=>move(id,-1)),w=btn('↓',()=>move(id,1));u.ariaLabel='Nach oben';w.ariaLabel='Nach unten';return el('li',{},n,u,w)}
   return el('li',{className:d.done?'done':''},c,n,s);
 }
 function editor(){
@@ -121,6 +145,7 @@ function render(){
       const k=kids(cur);
       out.push(k.length?el('ul',{},...k.map(i=>row(i))):el('p',{textContent:d?'Noch leer. Füge eine Unterkategorie oder einen Eintrag hinzu.':'Lege deine erste Kategorie an, z. B. Filme oder Technik.'}));
     }
+    if((!d||d.kind==='a')&&kids(cur).length>1)out.push(btn(sorting?'Fertig':'↕ Sortieren',()=>{sorting=!sorting;render()},sorting?'on':''));
     if(form)out.push(editor());
     else{
       const b=el('div',{className:'bar'});
