@@ -24,16 +24,33 @@ small{display:block;color:#aaa}
 form{display:grid;gap:8px;margin:16px 0;border:1px solid #fff;border-radius:8px;padding:12px}
 textarea{min-height:110px}
 p{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#fff;overflow-wrap:anywhere}
+img{max-width:100%;border-radius:6px}label{display:grid;gap:6px}input{max-width:100%}a[download]{padding:10px 0}
 </style></head><body><main id="app">Lädt …</main>
 <script>
 const app=document.getElementById('app');
 let items={},col=null,view='home',cur=null,form=null,msg='',ask=false;
+const idb=new Promise((ok,no)=>{const r=indexedDB.open('merk-files',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+idb.catch(()=>{});
+const tx=async(mode,fn)=>{const db=await idb;return new Promise((ok,no)=>{const t=db.transaction('f',mode),r=fn(t.objectStore('f'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})};
+let urls=[];
+function fileView(f,id){
+  const box=el('div',{},el('p',{textContent:f.name}));
+  tx('readonly',s=>s.get(f.id)).then(blob=>{
+    if(!blob){box.append('Datei nicht gefunden.');return}
+    const u=URL.createObjectURL(blob);urls.push(u);
+    if(f.type.startsWith('image/'))box.append(el('img',{src:u,alt:f.name}));
+    box.append(el('div',{className:'bar'},el('a',{href:u,download:f.name,textContent:'Herunterladen / Öffnen'}),
+      btn('Datei entfernen',e=>{const b=e.target;if(b.textContent!=='Wirklich entfernen?'){b.textContent='Wirklich entfernen?';return}
+        save(id,{...items[id],files:items[id].files.filter(x=>x.id!==f.id)});tx('readwrite',s=>s.delete(f.id))})));
+  }).catch(()=>box.append('Datei konnte nicht geladen werden.'));
+  return box;
+}
 const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c.filter(Boolean));return e};
 const btn=(t,f,c='')=>el('button',{type:'button',textContent:t,className:c,onclick:f});
 function go(v,id=null){view=v;cur=id;form=null;ask=false;render()}
 function local(){try{localStorage.setItem('merk',JSON.stringify(items))}catch(e){msg='Speichern nicht möglich.';}}
 async function save(id,d){
-  if(d)items[id]=d;else delete items[id];
+  if(d)items[id]=d;else{for(const f of items[id]?.files||[])tx('readwrite',s=>s.delete(f.id)).catch(()=>{});delete items[id]}
   msg='';render();
   if(!col){local();render();return}
   try{d?await col.doc(id).set(d):await col.doc(id).delete()}
@@ -53,12 +70,17 @@ function editor(){
   const t=el('input',{placeholder:kind==='a'?'Name der Kategorie':'Titel',value:d.title||'',required:true,maxLength:120});
   const n=kind==='b'&&el('textarea',{placeholder:'Infos, Notizen …',value:d.note||'',maxLength:20000});
   const l=kind==='b'&&el('input',{placeholder:'Link (optional)',value:d.link||'',maxLength:2000});
-  return el('form',{onsubmit:e=>{e.preventDefault();if(!t.value.trim())return;
+  const up=kind==='b'&&el('input',{type:'file',multiple:true});
+  return el('form',{onsubmit:async e=>{e.preventDefault();if(!t.value.trim())return;
     let link=l?l.value.trim():'';if(link&&!/^https?:\/\//i.test(link))link='https://'+link;
     const key=id||Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    const parent=cur,files=[...(d.files||[])];e.submitter.disabled=true;
+    try{for(const f of up?up.files:[]){const fid=Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+      await tx('readwrite',s=>s.put(f,fid));files.push({id:fid,name:f.name,type:f.type})}}
+    catch(x){e.submitter.disabled=false;alert('Datei konnte nicht gespeichert werden. Ist genug Speicher frei?');return}
     form=null;
-    save(key,{parent:cur,star:false,done:false,...d,kind,title:t.value.trim(),note:n?n.value:'',link})}},
-    t,n,l,el('div',{className:'bar'},el('button',{textContent:'Speichern',className:'on'}),btn('Abbrechen',()=>{form=null;render()})));
+    save(key,{parent,star:false,done:false,...items[key],kind,title:t.value.trim(),note:n?n.value:'',link,files})}},
+    t,n,l,up&&el('label',{},'Bilder, PDFs oder andere Dateien',up),el('div',{className:'bar'},el('button',{textContent:'Speichern',className:'on'}),btn('Abbrechen',()=>{form=null;render()})));
 }
 function remove(id){const all=[id];for(let i=0;i<all.length;i++)all.push(...kids(all[i]));
   const up=items[id].parent;go(up?'item':'home',up);all.reverse().forEach(x=>save(x,null))}
@@ -75,6 +97,7 @@ function render(){
   }else{
     if(d&&d.note)out.push(el('p',{textContent:d.note}));
     if(d&&/^https?:\/\//i.test(d.link||''))out.push(el('p',{},el('a',{href:d.link,target:'_blank',rel:'noopener',textContent:d.link})));
+    if(d)for(const f of d.files||[])out.push(fileView(f,cur));
     if(!d||d.kind==='a'){
       const k=kids(cur);
       out.push(k.length?el('ul',{},...k.map(i=>row(i))):el('p',{textContent:d?'Noch leer. Füge eine Unterkategorie oder einen Eintrag hinzu.':'Lege deine erste Kategorie an, z. B. Filme oder Technik.'}));
@@ -89,6 +112,7 @@ function render(){
       out.push(b);
     }
   }
+  urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
   app.replaceChildren(...out);
   if(form)app.querySelector('input').focus();
 }
